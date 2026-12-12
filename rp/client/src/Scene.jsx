@@ -1,26 +1,90 @@
-import {Canvas, useFrame} from '@react-three/fiber'; import {useRef} from 'react';
-export const bus = {me:{l:[0,-.6],r:[0,-.6],ext:{l:0,r:0}}, op:{l:[0,-.6],r:[0,-.6],ext:{l:0,r:0}}, shake:0};
-const EXT = {jab:['l'], cross:['r'], lhook:['l'], rhook:['r'], upper:['r']};
-export const animPunch = (who, type) => (EXT[type]||[]).forEach(h => bus[who].ext[h] = 1);
-function Glove({side, mine}) { const m = useRef();
-  useFrame((_, d) => { const s = mine ? bus.me : bus.op, [x, y] = s[side]; s.ext[side] = Math.max(0, s.ext[side]-d*3.5); const e = s.ext[side];
-    const t = mine ? [x*.5, 1.35+y*.3, -.5-e*1.3] : [-x*.5, 1.3+y*.3, -1.8+e*1.0];
-    m.current.position.lerp({x:t[0], y:t[1], z:t[2]}, Math.min(1, d*18)); });
-  return <mesh ref={m} castShadow scale={[1,1,1.25]}><sphereGeometry args={[.13,24,24]}/><meshStandardMaterial color={mine?'#c11':'#16c'} roughness={.35} metalness={.1}/></mesh>; }
-function Rig() { useFrame(({camera}) => { const s = bus.shake; bus.shake *= .9; camera.position.set((Math.random()-.5)*s, 1.7+(Math.random()-.5)*s, 0); }); return null; }
-export default function Scene() {
-  return <Canvas shadows camera={{position:[0,1.7,0], fov:70}} dpr={[1,1.5]}>
-    <color attach="background" args={['#07070c']}/><fog attach="fog" args={['#07070c', 6, 18]}/>
-    <ambientLight intensity={.3}/><spotLight position={[0,7,0]} intensity={90} angle={.8} penumbra={.5} castShadow/>
-    <mesh rotation-x={-Math.PI/2} receiveShadow><planeGeometry args={[7,7]}/><meshStandardMaterial color="#2b3a55" roughness={.9}/></mesh>
-    {[.7,1.1,1.5].map(y => [[0,y,-3.5,0],[0,y,3.5,0],[-3.5,y,0,1],[3.5,y,0,1]].map(([x,yy,z,r],k) => <mesh key={y+'-'+k} position={[x,yy,z]} rotation-z={Math.PI/2} rotation-y={r?Math.PI/2:0}><cylinderGeometry args={[.025,.025,7]}/><meshStandardMaterial color="#d33"/></mesh>))}
-    <group position={[0,0,-2.2]}>
-      <mesh position={[0,1.15,0]} castShadow><boxGeometry args={[.6,.8,.3]}/><meshStandardMaterial color="#c9956b"/></mesh>
-      <mesh position={[0,.55,0]} castShadow><boxGeometry args={[.55,.5,.3]}/><meshStandardMaterial color="#222"/></mesh>
-      <mesh position={[0,1.8,0]} castShadow><sphereGeometry args={[.17,24,24]}/><meshStandardMaterial color="#c9956b"/></mesh>
-      <mesh position={[-.15,.1,0]}><boxGeometry args={[.2,.9,.2]}/><meshStandardMaterial color="#c9956b"/></mesh>
-      <mesh position={[.15,.1,0]}><boxGeometry args={[.2,.9,.2]}/><meshStandardMaterial color="#c9956b"/></mesh>
-    </group>
-    <Glove side="l" mine/><Glove side="r" mine/>
-    <group position={[0,0,-.4]}><Glove side="l"/><Glove side="r"/></group>
-    <Rig/></Canvas>; }
+import {Canvas, useFrame} from '@react-three/fiber'; import {useRef, useMemo, useEffect} from 'react'; import * as THREE from 'three';
+const mk = () => ({l:[0,-.6], r:[0,-.6], ph:{l:0, r:0}, kind:{l:'', r:''}});
+export const bus = {me:mk(), op:mk(), shake:0, flash:0, spark:null};
+const SIDE = {jab:'l', cross:'r', lhook:'l', rhook:'r', upper:'r'};
+export const animPunch = (who, type) => { const h = SIDE[type]; if (!h) return; const S = bus[who];
+  if (S.ph[h] > 0 && S.ph[h] < .7) return; S.ph[h] = .0001; S.kind[h] = type; };
+const SK = '#c68a5e', prof = p => p < .35 ? Math.sin(p/.35*Math.PI/2) : Math.cos((p-.35)/.65*Math.PI/2);
+const M = (c, r=.6, m=0) => <meshStandardMaterial color={c} roughness={r} metalness={m}/>;
+
+function Glove({g, mine, ws}) { const c = mine ? '#c01818' : '#1b4fd0';
+  return <group ref={g}>
+    <mesh castShadow scale={[1,.95,1.25]}><sphereGeometry args={[.14,24,20]}/>{M(c,.3,.05)}</mesh>
+    <mesh position={[-ws*.11,.03,.02]} scale={[.6,.9,1]}><sphereGeometry args={[.06,12,10]}/>{M(c,.3)}</mesh>
+    <mesh position={[0,0,mine?.17:-.17]} rotation-x={Math.PI/2}><cylinderGeometry args={[.085,.09,.14,16]}/>{M('#eee')}</mesh></group>; }
+
+function Boxer({mine}) {
+  const S = mine ? bus.me : bus.op, G = [useRef(), useRef()], A = [useRef(), useRef()], body = useRef(), pk = useRef({l:0, r:0}), t = useRef(0), lean = useRef(0);
+  useFrame((_, d) => { t.current += d; const bob = Math.sin(t.current*3)*.015, bz = mine ? .1 : -1.9 + lean.current*.35; let mx = 0;
+    ['l','r'].forEach((h, i) => { const sg = h === 'l' ? -1 : 1, ws = mine ? sg : -sg; let ph = S.ph[h];
+      if (ph > 0) { ph += d/.4; if (ph >= 1) { ph = 0; pk.current[h] = 0; } S.ph[h] = ph; }
+      const e = ph > 0 ? prof(ph) : 0; mx = Math.max(mx, e);
+      if (ph > .35 && !pk.current[h]) { pk.current[h] = 1; if (mine) bus.spark = {p:[ws*.1, S.kind[h] === 'upper' ? 1.5 : 1.7, -1.75]}; else bus.flash = 1; }
+      const [px, py] = S[h], k = S.kind[h], dir = mine ? -1 : 1; let dx = 0, dy = 0, dz = 0;
+      if (k === 'lhook' || k === 'rhook') { dx = -ws*.5*e; dz = dir*.6*e; } else if (k === 'upper') { dy = .4*e; dz = dir*.6*e; } else { dx = -ws*.12*e; dz = dir*1.05*e; }
+      const gx = ws*.2 + (mine?1:-1)*px*.45 + dx, gy = 1.38 + py*.3 + dy + (mine?0:bob), gz = (mine ? -.55 : -1.5) + dz;
+      const g = G[i].current; g.position.set(gx, gy, gz); g.scale.setScalar(1 + e*.35);
+      const sx = ws*.3, sy = mine ? 1.4 : 1.5 + bob, a = A[i].current;
+      a.position.set((sx+gx)/2, (sy+gy)/2, (bz+gz)/2); a.lookAt(gx, gy, gz); a.scale.z = Math.hypot(gx-sx, gy-sy, gz-bz); });
+    lean.current = mx; if (body.current) { body.current.position.set(0, bob, -1.9 + mx*.35); body.current.rotation.x = mx*.25; } });
+  return <>
+    {[0,1].map(i => <group key={i} ref={A[i]}><mesh rotation-x={Math.PI/2} castShadow><cylinderGeometry args={[.05,.065,1,10]}/>{M(SK)}</mesh></group>)}
+    {[0,1].map(i => <Glove key={i} g={G[i]} mine={mine} ws={(i ? 1 : -1) * (mine ? 1 : -1)}/>)}
+    {!mine && <group ref={body}>
+      <mesh position={[0,1.3,0]} scale={[1.15,1,.7]} castShadow><capsuleGeometry args={[.2,.3,6,14]}/>{M(SK)}</mesh>
+      <mesh position={[0,.98,0]} castShadow><cylinderGeometry args={[.2,.23,.3,18]}/>{M('#1b4fd0',.5)}</mesh>
+      <mesh position={[0,1.12,0]}><cylinderGeometry args={[.205,.205,.05,18]}/>{M('#fff')}</mesh>
+      {[-1,1].map(s => <group key={s}>
+        <mesh position={[s*.12,.5,0]} castShadow><capsuleGeometry args={[.085,.55,6,12]}/>{M(SK)}</mesh>
+        <mesh position={[s*.12,.07,.05]} castShadow><boxGeometry args={[.14,.12,.26]}/>{M('#222')}</mesh>
+        <mesh position={[s*.28,1.5,0]}><sphereGeometry args={[.1,14,12]}/>{M(SK)}</mesh>
+        <mesh position={[s*.055,1.8,.14]}><sphereGeometry args={[.02,8,8]}/>{M('#000')}</mesh></group>)}
+      <mesh position={[0,1.63,0]}><cylinderGeometry args={[.07,.08,.12,12]}/>{M(SK)}</mesh>
+      <mesh position={[0,1.78,0]} scale={[1,1.12,1.05]} castShadow><sphereGeometry args={[.15,24,20]}/>{M(SK)}</mesh>
+      <mesh position={[0,1.8,-.01]} scale={[1,1.12,1.05]}><sphereGeometry args={[.158,24,16,0,Math.PI*2,0,Math.PI*.5]}/>{M('#1a1210')}</mesh>
+      <mesh position={[0,1.74,.16]}><sphereGeometry args={[.025,8,8]}/>{M('#a8704a')}</mesh></group>}</>; }
+
+function Ring() {
+  const tex = useMemo(() => { const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+    x.fillStyle = '#1c3a7a'; x.fillRect(0,0,512,512); x.strokeStyle = '#c01818'; x.lineWidth = 14; x.strokeRect(20,20,472,472);
+    for (let i = 0; i < 4000; i++) { x.fillStyle = `rgba(255,255,255,${Math.random()*.04})`; x.fillRect(Math.random()*512, Math.random()*512, 2, 2); }
+    x.fillStyle = 'rgba(255,255,255,.85)'; x.font = 'bold 54px sans-serif'; x.textAlign = 'center'; x.fillText('REALITY PUNCH', 256, 270);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }, []);
+  return <group>
+    <mesh rotation-x={-Math.PI/2} receiveShadow><planeGeometry args={[7,7]}/><meshStandardMaterial map={tex} roughness={.85}/></mesh>
+    <mesh position={[0,-.18,0]}>{<boxGeometry args={[7.4,.36,7.4]}/>}{M('#0d1530')}</mesh>
+    {[[-3.4,-3.4,'#c01818'],[3.4,-3.4,'#1b4fd0'],[-3.4,3.4,'#eee'],[3.4,3.4,'#eee']].map(([x,z,c],i) => <group key={i} position={[x,0,z]}>
+      <mesh position={[0,.85,0]} castShadow><cylinderGeometry args={[.07,.07,1.7,12]}/>{M('#888',.3,.8)}</mesh>
+      {[.7,1.1,1.5].map(y => <mesh key={y} position={[0,y,0]}><boxGeometry args={[.2,.22,.2]}/>{M(c)}</mesh>)}</group>)}
+    {[[.7,'#c01818'],[1.1,'#eee'],[1.5,'#1b4fd0']].map(([y,c]) => <group key={y}>
+      {[-3.4,3.4].map(z => <mesh key={z} position={[0,y,z]} rotation-z={Math.PI/2}><cylinderGeometry args={[.025,.025,6.8,8]}/>{M(c,.4)}</mesh>)}
+      {[-3.4,3.4].map(x => <mesh key={x} position={[x,y,0]} rotation-x={Math.PI/2}><cylinderGeometry args={[.025,.025,6.8,8]}/>{M(c,.4)}</mesh>)}</group>)}</group>; }
+
+function Crowd() { const r = useRef(), N = 700;
+  useEffect(() => { const m = new THREE.Object3D(), c = new THREE.Color();
+    for (let i = 0; i < N; i++) { const a = Math.random()*Math.PI*2, d = 7 + Math.random()*7; m.position.set(Math.cos(a)*d, .6 + (d-7)*.45, Math.sin(a)*d);
+      m.scale.setScalar(.8 + Math.random()*.4); m.updateMatrix(); r.current.setMatrixAt(i, m.matrix); r.current.setColorAt(i, c.setHSL(Math.random(), .3, .12 + Math.random()*.1)); }
+    r.current.instanceMatrix.needsUpdate = true; r.current.instanceColor.needsUpdate = true; }, []);
+  return <instancedMesh ref={r} args={[null, null, N]}><sphereGeometry args={[.25,8,8]}/><meshStandardMaterial roughness={1}/></instancedMesh>; }
+
+function Sparks() { const g = useRef(), P = useRef(Array.from({length:30}, () => ({v:new THREE.Vector3(), life:0})));
+  useFrame((_, d) => { const s = bus.spark;
+    if (s) { bus.spark = null; P.current.forEach((p, i) => { g.current.children[i].position.set(...s.p); p.v.set((Math.random()-.5)*3, Math.random()*2.5, (Math.random()-.5)*3); p.life = .5; }); }
+    P.current.forEach((p, i) => { const m = g.current.children[i]; if (p.life > 0) { p.life -= d; p.v.y -= 6*d; m.position.addScaledVector(p.v, d); m.visible = true; m.scale.setScalar(Math.max(p.life, 0)*.16 + .001); } else m.visible = false; }); });
+  return <group ref={g}>{P.current.map((_, i) => <mesh key={i} visible={false}><sphereGeometry args={[1,6,6]}/><meshBasicMaterial color="#ffb347"/></mesh>)}</group>; }
+
+function Fx({el}) { useFrame(({camera}) => { const s = bus.shake; bus.shake *= .88;
+  camera.position.set((Math.random()-.5)*s, 1.7 + (Math.random()-.5)*s + Math.sin(performance.now()/900)*.01, 0);
+  bus.flash *= .93; if (el.current) el.current.style.opacity = Math.min(1, bus.flash); }); return null; }
+
+export default function Scene() { const el = useRef();
+  return <div style={{position:'relative', width:'100%', height:'100%'}}>
+    <Canvas shadows dpr={[1,1.75]} camera={{position:[0,1.7,0], fov:70, near:.05}}>
+      <color attach="background" args={['#05050a']}/><fog attach="fog" args={['#05050a', 9, 30]}/>
+      <hemisphereLight args={['#bcc8ff', '#2a2230', .8]}/>
+      <directionalLight position={[2,6,3]} intensity={1.8} castShadow shadow-mapSize={[1024,1024]} shadow-camera-left={-5} shadow-camera-right={5} shadow-camera-top={5} shadow-camera-bottom={-5}/>
+      <pointLight position={[0,2.5,-5]} color="#4aa8ff" intensity={20} distance={12}/>
+      {[[-2.5,-2.5],[2.5,-2.5],[-2.5,2.5],[2.5,2.5]].map(([x,z],i) => <group key={i} position={[x,6.5,z]}>
+        <mesh><boxGeometry args={[1.6,.1,1.6]}/><meshBasicMaterial color="#fff6dd"/></mesh><pointLight intensity={25} distance={14} color="#ffe9c4"/></group>)}
+      <Ring/><Crowd/><Boxer mine/><Boxer/><Sparks/><Fx el={el}/></Canvas>
+    <div ref={el} style={{position:'absolute', inset:0, pointerEvents:'none', opacity:0, background:'radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(220,0,0,.75) 100%)'}}/></div>; }
