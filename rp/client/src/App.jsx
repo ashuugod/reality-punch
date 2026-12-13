@@ -32,7 +32,7 @@ export default function App() {
   const leave = () => { socket.emit('leave'); sfx.crowd(false); setRoom(null); setScreen('menu'); history.pushState({}, '', '/'); };
   const stopCam = () => { stop.current?.(); stop.current = null; video.current?.srcObject?.getTracks().forEach(t => t.stop()); };
   const enableCam = async id => { try { unlock(); stopCam();
-    video.current.srcObject = await navigator.mediaDevices.getUserMedia({video:{width:640, height:480, ...(id ? {deviceId:{exact:id}} : {})}}); await video.current.play();
+    video.current.srcObject = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:320}, height:{ideal:240}, frameRate:{ideal:30}, ...(id ? {deviceId:{exact:id}} : {})}}); await video.current.play();
     setLog('Loading hand model…');
     stop.current = await startTracker(video.current, f => {
       bus.me.l = f.l; bus.me.r = f.r; bus.me.dodge = f.dodge; if (calS.current && f.cx != null) calS.current.push([f.cx, f.gy]);
